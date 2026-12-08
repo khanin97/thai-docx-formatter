@@ -3,6 +3,7 @@
   "font_name": "TH Sarabun New",
   "font_size_body": 16,
   "font_size_table": 15,
+  "fit_page_objects": true,
   "line_spacing": 1.0,
   "alignment": "LEFT",
   "margins_cm": {
