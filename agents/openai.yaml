@@ -1,4 +1,3 @@
-```yaml
 interface:
   display_name: "Thai DOCX Formatter"
   short_description: "จัดหน้าเอกสาร Word (.docx) ภาษาไทยตาม Pattern โดยไม่ทำเนื้อหาเสียหาย"
