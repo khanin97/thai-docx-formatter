@@ -1,0 +1,34 @@
+{
+  "profile_name": "คู่มือปฏิบัติงาน (Manual Pattern)",
+  "font_name": "TH Sarabun New",
+  "font_size_body": 16,
+  "font_size_table": 15,
+  "line_spacing": 1.0,
+  "alignment": "LEFT",
+  "margins_cm": {
+    "top": 2.54,
+    "bottom": 2.0,
+    "left": 2.54,
+    "right": 2.0
+  },
+  "space_before_main_heading_pt": 16,
+  "space_after_pt": 0,
+  "first_line_indent_cm": 0.0,
+  "indents_cm": {
+    "level_main": 0.0,
+    "level_1_1": 1.0,
+    "level_1_1_1": 2.0,
+    "level_1_paren": 2.0,
+    "level_1_1_paren": 3.0,
+    "level_paren_1": 4.0,
+    "level_dash": 5.0
+  },
+  "equation_size_pt": 11,
+  "table_caption_bold_prefix": true,
+  "audit_rules": [
+    "thai_numerals",
+    "thai_comma",
+    "maiyamok_spacing",
+    "multipage_table"
+  ]
+}

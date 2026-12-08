@@ -1,0 +1,28 @@
+{
+  "profile_name": "ผลงานวิชาการและงานวิจัย (Academic Paper Pattern)",
+  "font_name": "TH Sarabun New",
+  "font_size_body": 16,
+  "font_size_table": 15,
+  "line_spacing": 1.0,
+  "alignment": "THAI_DISTRIBUTE",
+  "margins_cm": {
+    "top": 2.54,
+    "bottom": 2.0,
+    "left": 2.54,
+    "right": 2.0
+  },
+  "space_before_main_heading_pt": 16,
+  "space_after_pt": 0,
+  "first_line_indent_cm": 1.27,
+  "indents_cm": {
+    "level_main": 0.0,
+    "level_1_1": 0.0,
+    "level_1_1_1": 0.75
+  },
+  "equation_size_pt": 12,
+  "table_caption_bold_prefix": true,
+  "audit_rules": [
+    "thai_numerals",
+    "multipage_table"
+  ]
+}
