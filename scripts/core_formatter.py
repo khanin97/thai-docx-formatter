@@ -2,6 +2,7 @@ import sys
 import re
 import json
 import argparse
+from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
@@ -23,6 +24,9 @@ from docx.shared import Pt, Cm
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
+from docx.opc.constants import CONTENT_TYPE, RELATIONSHIP_TYPE
+from docx.opc.packuri import PackURI
+from docx.parts.numbering import NumberingPart
 from docx.text.paragraph import Paragraph
 
 CHAPTER = re.compile(r"^บทที่\s*(\d+)(?!\d)")
@@ -30,7 +34,7 @@ NUMBERED_TITLE = re.compile(r"^(\d+(?:\.\d+)*)\.?\s+\S")
 REFERENCES = re.compile(r"^(?:เอกสารอ้างอิง|รายการอ้างอิง|บรรณานุกรม|references|bibliography)(?:\s*\([^)]*\))?\s*[:：]?$", re.I)
 CAPTION = re.compile(r"^(?:(?:ตาราง|ภาพ|รูป)(?:ที่)?\s*\d+|(?:Table|Figure)\s+\d+)", re.I)
 DRAWINGS = {qn("w:drawing"), qn("w:pict"), qn("w:object")}
-TEXT_TAGS = {qn(tag) for tag in ("w:t", "w:delText", "w:instrText", "w:delInstrText", "a:t", "m:t")}
+TEXT_TAGS = {qn(tag) for tag in ("w:t", "w:delText", "w:instrText", "w:delInstrText", "a:t", "m:t", "w:tab", "w:br", "w:cr", "w:p")}
 
 ALIGNMENT_MAP = {
     "LEFT": WD_ALIGN_PARAGRAPH.LEFT,
@@ -129,6 +133,107 @@ def heading_level(paragraph, text, chapter_number):
         if runs and all(run.bold is True for run in runs):
             return len(number[1].split("."))
     return None
+
+
+PAREN_NUMBER = re.compile(r"^([0-9๐-๙]+)\)\s+")
+DASH_SUBHEADING = re.compile(r"^[-–—]\s+")
+DEEP_NUMBER = re.compile(r"^\d+\.\d+\.\d+\.\d+\.?\s+")
+
+
+def numbering_series(document, abstract_id=None, start=1):
+    try:
+        part = document.part.part_related_by(RELATIONSHIP_TYPE.NUMBERING)
+    except KeyError:
+        part = NumberingPart(PackURI("/word/numbering.xml"), CONTENT_TYPE.WML_NUMBERING,
+                             OxmlElement("w:numbering"), document.part.package)
+        document.part.relate_to(part, RELATIONSHIP_TYPE.NUMBERING)
+    numbering = part.element
+    if abstract_id is None:
+        abstract_id = 1 + max((int(n.get(qn("w:abstractNumId")))
+                               for n in numbering.findall(qn("w:abstractNum"))), default=-1)
+        abstract = OxmlElement("w:abstractNum")
+        abstract.set(qn("w:abstractNumId"), str(abstract_id))
+        level = OxmlElement("w:lvl")
+        level.set(qn("w:ilvl"), "0")
+        abstract.append(level)
+        for tag, value in (("start", "1"), ("numFmt", "decimal"), ("suff", "tab"),
+                           ("lvlText", "%1)"), ("lvlJc", "left")):
+            prop = OxmlElement("w:" + tag)
+            prop.set(qn("w:val"), value)
+            level.append(prop)
+        first_num = numbering.find(qn("w:num"))
+        if first_num is None:
+            numbering.append(abstract)
+        else:
+            first_num.addprevious(abstract)
+    series = numbering.add_num(abstract_id)
+    if start != 1:
+        series.add_lvlOverride(ilvl=0).add_startOverride(start)
+    return abstract_id, series
+
+
+def hide_prefix(paragraph, prefix):
+    """Keep legacy text and tabs recoverable while Word displays the new marker."""
+    if not prefix:
+        return True
+    pending = len(prefix)
+    spans = []
+    for run in paragraph.runs:
+        for element in run._r:
+            if element.tag == qn("w:rPr"):
+                continue
+            if element.tag not in {qn("w:t"), qn("w:tab")}:
+                return False
+            length = len(element.text or "") if element.tag == qn("w:t") else 1
+            if length:
+                count = min(pending, length)
+                spans.append((run, element, count, length))
+                pending -= count
+            if pending == 0:
+                break
+        if pending == 0:
+            break
+    if pending:
+        return False
+    if all(run.font.hidden and count == length for run, _, count, length in spans):
+        return True
+
+    # Process from right to left so the new hidden sibling runs remain in order.
+    for run, element, count, length in reversed(spans):
+        hidden = OxmlElement("w:r")
+        if run._r.rPr is not None:
+            hidden.append(deepcopy(run._r.rPr))
+        hidden.get_or_add_rPr().get_or_add_vanish().val = True
+        fragment = deepcopy(element)
+        remaining = list(element.itersiblings())
+        if count < length:
+            fragment.text, element.text = element.text[:count], element.text[count:]
+            for item in (fragment, element):
+                item.set(qn("xml:space"), "preserve")
+            tail = [element, *remaining]
+        else:
+            run._r.remove(element)
+            tail = remaining
+        hidden.append(fragment)
+        if tail:
+            after = OxmlElement("w:r")
+            if run._r.rPr is not None:
+                after.append(deepcopy(run._r.rPr))
+            for child in tail:
+                after.append(child)
+            run._r.addnext(after)
+        run._r.addnext(hidden)
+    return True
+
+
+def set_nested_indent(paragraph, marker_indent, tab, numbered=False):
+    fmt = paragraph.paragraph_format
+    hanging = tab // 2 if numbered else 0
+    fmt.left_indent = marker_indent + hanging
+    fmt.first_line_indent = -hanging
+    if hanging:
+        fmt.tab_stops.clear_all()
+        fmt.tab_stops.add_tab_stop(marker_indent + hanging)
 
 
 def has_drawing(element):
@@ -239,8 +344,15 @@ def package_content(path):
         for name in package.namelist():
             if name.endswith(".xml"):
                 root = ElementTree.fromstring(package.read(name))
-                tokens = [(node.tag, node.text) for node in root.iter() if node.tag in TEXT_TAGS]
-                if tokens:
+                tokens = []
+                for node in root.iter():
+                    if node.tag not in TEXT_TAGS or (node.tag == qn("w:tab") and qn("w:pos") in node.attrib):
+                        continue
+                    if node.tag == qn("w:t") and tokens and tokens[-1][0] == node.tag:
+                        tokens[-1] = (node.tag, tokens[-1][1] + (node.text or ""))
+                    else:
+                        tokens.append((node.tag, "" if node.tag == qn("w:t") and node.text is None else node.text))
+                if any(tag not in {qn("w:p"), qn("w:tab"), qn("w:br"), qn("w:cr")} for tag, _ in tokens):
                     content[name] = tokens
             elif not name.endswith((".rels", "/")):
                 content[name] = package.read(name)
@@ -303,6 +415,12 @@ def format_docx(input_path, output_path, pattern_path):
     chapter_number = None
     front_matter = in_references = False
     caption_paragraphs = set()
+    use_nested = cfg.get("nested_numbered_headings", False)
+    tab = Cm(cfg.get("nested_tab_cm", 1.0))
+    parent_indent = None
+    subheading = False
+    abstract_id = series = parent_number = None
+    series_start = 1
     for p in doc.paragraphs:
         text = p.text.strip()
         if has_drawing(p._p):
@@ -314,10 +432,12 @@ def format_docx(input_path, output_path, pattern_path):
 
         chapter = CHAPTER.match(text)
         if chapter:
+            parent_indent, subheading, series = None, False, None
             chapter_number = int(chapter[1])
             front_matter, in_references = True, False
             p.paragraph_format.keep_with_next = True
         if REFERENCES.fullmatch(text):
+            parent_indent, subheading, series = None, False, None
             front_matter, in_references = False, True
             p.paragraph_format.keep_with_next = True
             continue
@@ -361,6 +481,53 @@ def format_docx(input_path, output_path, pattern_path):
                 p.alignment = align_enum
             if cfg.get("first_line_indent_cm", 0) > 0 and inherited_property(p, "ind") is None:
                 fmt.first_line_indent = Cm(cfg["first_line_indent_cm"])
+
+        if use_nested and not (in_references or is_caption):
+            original = p.text
+            leading = original[:len(original) - len(original.lstrip())]
+            number = NUMBERED_TITLE.match(text)
+            parts = len(number[1].split(".")) if number else 0
+            native_number = inherited_property(p, "numPr")
+            native_number = native_number is not None and bool(
+                native_number.numId is not None and native_number.numId.val
+            )
+            old_dash = DASH_SUBHEADING.match(text)
+            typed_child = PAREN_NUMBER.match(text)
+            first_text = next((run for run in p.runs if run.text.strip(" \t-–—")), None)
+            dashed_label = old_dash and first_text is not None and first_text.bold is True
+
+            if parts == 3 or (not number and level == 3):
+                parent_indent = Cm(cfg.get("indents_cm", {}).get("level_1_1_1", 2))
+                subheading, series, series_start = False, None, 1
+                parent_number = number[1] if number else None
+                hide_prefix(p, leading)
+                if not native_number:
+                    set_nested_indent(p, parent_indent, tab)
+            elif parent_indent is not None and (
+                typed_child or dashed_label or level == 4
+                or (parts == 4 and number[1].rsplit(".", 1)[0] == parent_number)
+            ):
+                legacy = old_dash if dashed_label else DEEP_NUMBER.match(text) if parts == 4 else None
+                if typed_child:
+                    hide_prefix(p, leading)
+                    set_nested_indent(p, parent_indent + tab, tab, numbered=native_number)
+                    series, series_start = None, int(typed_child[1]) + 1
+                elif dashed_label and native_number:
+                    set_nested_indent(p, parent_indent + tab, tab, numbered=True)
+                elif hide_prefix(p, leading + (legacy[0] if legacy else "")):
+                    if series is None:
+                        abstract_id, series = numbering_series(doc, abstract_id, series_start)
+                    num_pr = p._p.get_or_add_pPr().get_or_add_numPr()
+                    num_pr.get_or_add_numId().val = series.numId
+                    num_pr.get_or_add_ilvl().val = 0
+                    set_nested_indent(p, parent_indent + tab, tab, numbered=True)
+                subheading = True
+                fmt.keep_with_next = True
+            elif (level is not None and (not subheading or level <= 3)) or (number and parts <= 2):
+                parent_indent, subheading, series = None, False, None
+            elif subheading and not independently_aligned:
+                hide_prefix(p, leading)
+                set_nested_indent(p, parent_indent + 2 * tab, tab, numbered=native_number)
 
         for run in p.runs:
             if not run.text.strip():

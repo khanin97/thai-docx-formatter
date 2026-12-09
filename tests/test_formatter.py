@@ -6,7 +6,7 @@ from sys import path
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
-from docx.shared import Cm, Pt
+from docx.shared import Cm, Pt, Twips
 
 REPO = Path(__file__).resolve().parents[1]
 path.insert(0, str(REPO / "scripts"))
@@ -86,6 +86,67 @@ class FormatterTest(unittest.TestCase):
         self.assertEqual(paragraph.alignment, WD_ALIGN_PARAGRAPH.THAI_JUSTIFY)
         self.assertTrue(paragraph.runs[0].italic)
         self.assertEqual(paragraph.runs[1].font.name, "Segoe UI Symbol")
+
+    def test_number_and_indent_subheadings_under_a_three_part_heading(self):
+        document = Document()
+        title = document.add_paragraph()
+        title.add_run("\t2.1.2 ความชื้น").bold = True
+        first = document.add_paragraph()
+        first.add_run("\t- แหล่งกำเนิด").bold = True
+        bullet = document.add_paragraph("แหล่งที่หนึ่ง")
+        # Native Word numbering, even when the paragraph style is Normal.
+        num = bullet._p.get_or_add_pPr().get_or_add_numPr()
+        num.get_or_add_numId().val = 1
+        num.get_or_add_ilvl().val = 0
+        second = document.add_paragraph()
+        second.add_run("- ผลกระทบ").bold = True
+        document.add_paragraph("รายละเอียด")
+        document.add_paragraph("2.1.3 หัวข้อถัดไป")
+        document.add_paragraph("1) หัวข้อที่พิมพ์เลขไว้")
+        document.add_paragraph("รายละเอียดเพิ่ม")
+        document.add_paragraph("2.2 หัวข้อใหม่")
+        document.add_paragraph("เนื้อหาปกติ")
+        document.save(self.source)
+
+        formatted = self.format()
+        self.assertEqual([p.text for p in document.paragraphs], [p.text for p in formatted.paragraphs])
+        title, first, bullet, second, body, next_title, typed, more, _, ordinary = formatted.paragraphs
+
+        def marker(p):
+            fmt = p.paragraph_format
+            return fmt.left_indent + (fmt.first_line_indent or 0)
+
+        tab = Cm(1)
+        self.assertLessEqual(abs(marker(first) - marker(title) - tab), Twips(1))
+        self.assertLessEqual(abs(marker(bullet) - marker(first) - tab), Twips(1))
+        self.assertLessEqual(abs(marker(body) - marker(second) - tab), Twips(1))
+        self.assertLessEqual(abs(marker(typed) - marker(next_title) - tab), Twips(1))
+        self.assertLessEqual(abs(marker(more) - marker(typed) - tab), Twips(1))
+        self.assertIsNone(ordinary.paragraph_format.left_indent)
+        self.assertEqual(first._p.pPr.numPr.numId.val, second._p.pPr.numPr.numId.val)
+        self.assertEqual(bullet._p.pPr.numPr.numId.val, 1)
+        self.assertEqual("".join(r.text for r in first.runs if r.font.hidden), "\t- ")
+        self.assertEqual(package_content(self.source), package_content(self.output))
+
+    def test_heading_styles_and_typed_number_share_visible_sequence(self):
+        document = Document()
+        document.add_heading("1.1.1 หัวข้อแม่", level=3)
+        document.add_paragraph("1) หัวข้อที่พิมพ์เลขไว้")
+        document.add_heading("หัวข้อจากสไตล์ Word", level=4)
+        document.add_heading("หัวข้อในรายละเอียด", level=5)
+        document.add_paragraph("1.1.1.3 หัวข้อที่พิมพ์เลขสี่ชุด")
+        document.save(self.source)
+        result = self.format()
+        _, _, styled, detail, typed_four = result.paragraphs
+
+        series_id = styled._p.pPr.numPr.numId.val
+        self.assertEqual(series_id, typed_four._p.pPr.numPr.numId.val)
+        numbering = result.part.numbering_part.element
+        series = numbering.find(f"{{{numbering.nsmap['w']}}}num[@w:numId='{series_id}']", numbering.nsmap)
+        self.assertEqual(series.find(".//w:startOverride", numbering.nsmap).get(qn("w:val")), "2")
+        self.assertGreater(detail.paragraph_format.left_indent, styled.paragraph_format.left_indent)
+        self.assertEqual("".join(r.text for r in typed_four.runs if r.font.hidden), "1.1.1.3 ")
+        self.assertEqual(package_content(self.source), package_content(self.output))
 
     def test_rejects_same_path(self):
         Document().save(self.source)

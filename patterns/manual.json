@@ -4,6 +4,8 @@
   "font_size_body": 16,
   "font_size_table": 15,
   "fit_page_objects": true,
+  "nested_numbered_headings": true,
+  "nested_tab_cm": 1.0,
   "line_spacing": 1.0,
   "alignment": "LEFT",
   "margins_cm": {
