@@ -137,9 +137,10 @@ def heading_level(paragraph, text, chapter_number):
 
 PAREN_NUMBER = re.compile(r"^([0-9๐-๙]+)\)\s+")
 DASH_SUBHEADING = re.compile(r"^[-–—]\s+")
+DEEP_NUMBER = re.compile(r"^\d+\.\d+\.\d+\.\d+\.?\s+")
 
 
-def numbering_series(document, abstract_id=None):
+def numbering_series(document, abstract_id=None, start=1):
     try:
         part = document.part.part_related_by(RELATIONSHIP_TYPE.NUMBERING)
     except KeyError:
@@ -165,7 +166,10 @@ def numbering_series(document, abstract_id=None):
             numbering.append(abstract)
         else:
             first_num.addprevious(abstract)
-    return abstract_id, numbering.add_num(abstract_id)
+    series = numbering.add_num(abstract_id)
+    if start != 1:
+        series.add_lvlOverride(ilvl=0).add_startOverride(start)
+    return abstract_id, series
 
 
 def hide_prefix(paragraph, prefix):
@@ -416,7 +420,8 @@ def format_docx(input_path, output_path, pattern_path):
     tab = Twips(int(tab_setting.get(qn("w:val"))) if tab_setting is not None else 720)
     parent_indent = None
     subheading = False
-    abstract_id = series = None
+    abstract_id = series = parent_number = None
+    series_start = 1
     for p in doc.paragraphs:
         text = p.text.strip()
         if has_drawing(p._p):
@@ -494,27 +499,32 @@ def format_docx(input_path, output_path, pattern_path):
 
             if parts == 3 or (not number and level == 3):
                 parent_indent = Cm(cfg.get("indents_cm", {}).get("level_1_1_1", 2))
-                subheading, series = False, None
+                subheading, series, series_start = False, None, 1
+                parent_number = number[1] if number else None
                 hide_prefix(p, leading)
                 if not native_number:
                     set_nested_indent(p, parent_indent, tab)
-            elif parent_indent is not None and (typed_child or dashed_label):
+            elif parent_indent is not None and (
+                typed_child or dashed_label or level == 4
+                or (parts == 4 and number[1].rsplit(".", 1)[0] == parent_number)
+            ):
+                legacy = old_dash if dashed_label else DEEP_NUMBER.match(text) if parts == 4 else None
                 if typed_child:
                     hide_prefix(p, leading)
                     set_nested_indent(p, parent_indent + tab, tab, numbered=native_number)
-                    series = None
-                elif native_number:
+                    series, series_start = None, int(typed_child[1]) + 1
+                elif dashed_label and native_number:
                     set_nested_indent(p, parent_indent + tab, tab, numbered=True)
-                elif hide_prefix(p, leading + old_dash[0]):
+                elif hide_prefix(p, leading + (legacy[0] if legacy else "")):
                     if series is None:
-                        abstract_id, series = numbering_series(doc, abstract_id)
+                        abstract_id, series = numbering_series(doc, abstract_id, series_start)
                     num_pr = p._p.get_or_add_pPr().get_or_add_numPr()
                     num_pr.get_or_add_numId().val = series.numId
                     num_pr.get_or_add_ilvl().val = 0
                     set_nested_indent(p, parent_indent + tab, tab, numbered=True)
                 subheading = True
                 fmt.keep_with_next = True
-            elif level is not None or (number and parts <= 2):
+            elif (level is not None and (not subheading or level <= 3)) or (number and parts <= 2):
                 parent_indent, subheading, series = None, False, None
             elif subheading and not independently_aligned:
                 hide_prefix(p, leading)

@@ -128,6 +128,26 @@ class FormatterTest(unittest.TestCase):
         self.assertEqual("".join(r.text for r in first.runs if r.font.hidden), "\t- ")
         self.assertEqual(package_content(self.source), package_content(self.output))
 
+    def test_heading_styles_and_typed_number_share_visible_sequence(self):
+        document = Document()
+        document.add_heading("1.1.1 หัวข้อแม่", level=3)
+        document.add_paragraph("1) หัวข้อที่พิมพ์เลขไว้")
+        document.add_heading("หัวข้อจากสไตล์ Word", level=4)
+        document.add_heading("หัวข้อในรายละเอียด", level=5)
+        document.add_paragraph("1.1.1.3 หัวข้อที่พิมพ์เลขสี่ชุด")
+        document.save(self.source)
+        result = self.format()
+        _, _, styled, detail, typed_four = result.paragraphs
+
+        series_id = styled._p.pPr.numPr.numId.val
+        self.assertEqual(series_id, typed_four._p.pPr.numPr.numId.val)
+        numbering = result.part.numbering_part.element
+        series = numbering.find(f"{{{numbering.nsmap['w']}}}num[@w:numId='{series_id}']", numbering.nsmap)
+        self.assertEqual(series.find(".//w:startOverride", numbering.nsmap).get(qn("w:val")), "2")
+        self.assertGreater(detail.paragraph_format.left_indent, styled.paragraph_format.left_indent)
+        self.assertEqual("".join(r.text for r in typed_four.runs if r.font.hidden), "1.1.1.3 ")
+        self.assertEqual(package_content(self.source), package_content(self.output))
+
     def test_rejects_same_path(self):
         Document().save(self.source)
         original = self.source.read_bytes()
