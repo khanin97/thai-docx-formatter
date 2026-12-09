@@ -116,7 +116,7 @@ class FormatterTest(unittest.TestCase):
             fmt = p.paragraph_format
             return fmt.left_indent + (fmt.first_line_indent or 0)
 
-        tab = Twips(int(formatted.settings.element.find(qn("w:defaultTabStop")).get(qn("w:val"))))
+        tab = Cm(1)
         self.assertLessEqual(abs(marker(first) - marker(title) - tab), Twips(1))
         self.assertLessEqual(abs(marker(bullet) - marker(first) - tab), Twips(1))
         self.assertLessEqual(abs(marker(body) - marker(second) - tab), Twips(1))

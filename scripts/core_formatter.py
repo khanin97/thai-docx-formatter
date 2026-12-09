@@ -20,7 +20,7 @@ except ModuleNotFoundError as error:
     sys.path.append(str(vendor))
     import docx
 from docx import Document
-from docx.shared import Pt, Cm, Twips
+from docx.shared import Pt, Cm
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
@@ -416,8 +416,7 @@ def format_docx(input_path, output_path, pattern_path):
     front_matter = in_references = False
     caption_paragraphs = set()
     use_nested = cfg.get("nested_numbered_headings", False)
-    tab_setting = doc.settings.element.find(qn("w:defaultTabStop"))
-    tab = Twips(int(tab_setting.get(qn("w:val"))) if tab_setting is not None else 720)
+    tab = Cm(cfg.get("nested_tab_cm", 1.0))
     parent_indent = None
     subheading = False
     abstract_id = series = parent_number = None
